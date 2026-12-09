@@ -130,6 +130,24 @@ function renderTimeline() {
 }
 
 /* ---------- イベント ---------- */
+// YouTube告知とX告知で同じ予定（同じ日・時刻が合う・名前が4文字以上かぶる）は、X告知を残す（時刻はYouTube側で補う）
+function normTitle(t) { return (t || "").normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, ""); }
+function sameEvent(a, b) {
+  if (a.date !== b.date || (a.time && b.time && a.time !== b.time)) return false;
+  const x = normTitle(a.title), y = normTitle(b.title);
+  for (let i = 0; i + 4 <= x.length; i++) if (y.includes(x.slice(i, i + 4))) return true;
+  return false;
+}
+function dedupeEvents(es) {
+  const out = [];
+  for (const e of es) {
+    const i = out.findIndex((o) => (o.src === "yt") !== (e.src === "yt") && sameEvent(o, e));
+    if (i < 0) { out.push(e); continue; }
+    const [win, lose] = e.src === "yt" ? [out[i], e] : [e, out[i]];  // X告知は内容を整理して書いているので、こちらを残す
+    out[i] = win.time || !lose.time ? win : { ...win, time: lose.time };
+  }
+  return out;
+}
 function eventsByDay(es) {
   let html = "", last = "";
   for (const e of es) {
@@ -140,7 +158,7 @@ function eventsByDay(es) {
 }
 function renderEvents() {
   const src = S.evSrc || "all", today = todayKey();
-  const es = S.xev.filter((e) => src === "all" || (e.src === "yt" ? "yt" : "x") === src);
+  const es = src === "all" ? S.xev : S.xevAll.filter((e) => (e.src === "yt" ? "yt" : "x") === src);
   const cmp = (a, b) => xDateUnix(a) - xDateUnix(b);
   $("#ev-next").innerHTML = eventsByDay(es.filter((e) => e.date >= today).sort(cmp));
   $("#ev-past").innerHTML = eventsByDay(es.filter((e) => e.date < today)
@@ -439,7 +457,8 @@ async function loadData() {
   loadedAt = Date.now();
   if (!changed) return;
   S.videos = dropStale(get("videos", [])); S.mev = get("manual_events", []);
-  S.xev = [...S.mev, ...get("x_events", []), ...get("events", [])];
+  S.xevAll = [...S.mev, ...get("x_events", []), ...get("events", [])];
+  S.xev = dedupeEvents(S.xevAll);
   S.nc = get("noncon", S.nc); S.channels = get("channels", {});
   const sel = $("#tl-ch");
   sel.innerHTML = `<option value="all">全チャンネル</option>` + Object.entries(S.channels).map(([h, c]) => `<option value="${esc(h)}">${esc(c.label)}</option>`).join("");
